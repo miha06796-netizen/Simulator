@@ -1,0 +1,2369 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Комбайн 2D-симуляций физики (9:16)</title>
+  <style>
+    :root {
+      --bg-outer: #05060a;
+      --panel-bg: rgba(10, 14, 26, 0.78);
+      --panel-border: rgba(255, 255, 255, 0.16);
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-outer);
+      color: var(--text-main);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    /* Центрированный контейнер сцены */
+    #stage-wrap {
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 45%, #0c1020 0%, #05060a 72%);
+      padding: 10px;
+    }
+
+    /* Вертикальная рамка 9:16 */
+    #canvas-frame {
+      position: relative;
+      aspect-ratio: 9 / 16;
+      height: min(calc(100vh - 20px), calc((100vw - 20px) * 16 / 9));
+      width: auto;
+      max-width: calc(100vw - 20px);
+      border-radius: 18px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 0 0 1px rgba(0, 0, 0, 0.75),
+        0 20px 60px rgba(0, 0, 0, 0.88),
+        0 0 42px rgba(56, 189, 248, 0.08);
+      background: #060811;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    /* Минималистичный HUD внутри холста сверху */
+    #hud {
+      position: absolute;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(6, 9, 18, 0.66);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: rgba(241, 245, 249, 0.94);
+      pointer-events: none;
+      white-space: nowrap;
+      z-index: 5;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+    }
+
+    #hud .sep { opacity: 0.28; }
+    #hud .val {
+      color: #38bdf8;
+      font-variant-numeric: tabular-nums;
+      margin-left: 3px;
+    }
+    #hud .val.combo { color: #fbbf24; }
+    #hud .val.prog { color: #34d399; }
+
+    /* =====================================================================
+       СВОРАЧИВАЕМАЯ ПАНЕЛЬ УПРАВЛЕНИЯ (НИКОГДА НЕ ИСЧЕЗАЕТ ПОЛНОСТЬЮ)
+       ===================================================================== */
+    #menu-dock {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+    }
+
+    /* Компактная кнопка-пилюля в свёрнутом состоянии (минимум 44px для тача) */
+    #menu-pill {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 999px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 16px rgba(56, 189, 248, 0.14);
+      transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+    }
+
+    #menu-pill:hover {
+      background: rgba(18, 25, 45, 0.88);
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+
+    #menu-pill:active {
+      transform: scale(0.95);
+    }
+
+    /* Развёрнутая панель */
+    #controls {
+      width: 244px;
+      padding: 12px;
+      border-radius: 16px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+      transform-origin: top right;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    /* Состояние свёрнутого меню */
+    #menu-dock.collapsed #controls {
+      display: none;
+    }
+    #menu-dock.collapsed #menu-pill {
+      display: inline-flex;
+    }
+
+    .ctrl-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .ctrl-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    .ctrl-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .sound-badge {
+      font-size: 11px;
+      font-weight: 600;
+      min-height: 30px;
+      padding: 0 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: #cbd5e1;
+      cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: background 0.15s;
+    }
+
+    .sound-badge.on {
+      background: rgba(52, 211, 153, 0.2);
+      color: #6ee7b7;
+      border-color: rgba(52, 211, 153, 0.4);
+    }
+
+    /* Кнопка закрытия "✕" */
+    #btn-close-menu {
+      appearance: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: #f8fafc;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+
+    #btn-close-menu:hover {
+      background: rgba(244, 63, 94, 0.25);
+      border-color: rgba(244, 63, 94, 0.55);
+    }
+
+    #btn-close-menu:active {
+      transform: scale(0.92);
+    }
+
+    .mode-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+
+    .btn:active { transform: scale(0.97); }
+
+    .btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.65);
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .btn .key-num {
+      font-size: 10px;
+      opacity: 0.6;
+      background: rgba(0, 0, 0, 0.35);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .action-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .btn.center { justify-content: center; text-align: center; }
+    .btn.full { grid-column: 1 / -1; justify-content: center; text-align: center; }
+
+    .btn.accent {
+      background: rgba(168, 85, 247, 0.22);
+      border-color: rgba(168, 85, 247, 0.48);
+    }
+    .btn.accent:hover { background: rgba(168, 85, 247, 0.34); }
+
+    .toggle-btn {
+      width: 100%;
+      justify-content: space-between;
+      margin-bottom: 6px;
+      font-size: 11.5px;
+    }
+
+    .toggle-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(56, 189, 248, 0.22);
+      color: #7dd3fc;
+    }
+
+    .hint {
+      font-size: 10px;
+      line-height: 1.35;
+      color: var(--text-muted);
+      text-align: center;
+      opacity: 0.82;
+    }
+
+    /* Адаптация под мобильные экраны */
+    @media (max-width: 760px) {
+      #menu-dock {
+        top: auto;
+        bottom: 14px;
+        right: 14px;
+        align-items: flex-end;
+      }
+      #controls {
+        width: 236px;
+        padding: 11px;
+        transform-origin: bottom right;
+      }
+      #hud {
+        font-size: 11px;
+        padding: 5px 11px;
+        gap: 7px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage-wrap">
+    <div id="canvas-frame">
+      <div id="hud">
+        <span id="hud-count-label">Шарики:<span class="val" id="hud-balls">0</span></span>
+        <span class="sep">|</span>
+        <span>Комбо:<span class="val combo" id="hud-combo">x1</span></span>
+        <span class="sep">|</span>
+        <span>Прогресс:<span class="val prog" id="hud-prog">0%</span></span>
+      </div>
+      <canvas id="sim-canvas"></canvas>
+    </div>
+  </div>
+
+  <!-- Сворачиваемое меню: всегда остаётся кнопка "☰ Меню" в том же углу -->
+  <div id="menu-dock">
+    <button id="menu-pill" aria-label="Открыть меню">☰ Меню</button>
+    <div id="controls">
+      <div class="ctrl-header">
+        <span class="ctrl-title">Режимы</span>
+        <div class="ctrl-head-actions">
+          <button id="btn-sound" class="sound-badge" title="Включить/выключить звук">Звук</button>
+          <button id="btn-close-menu" title="Свернуть меню (H)" aria-label="Свернуть меню">✕</button>
+        </div>
+      </div>
+
+      <div class="mode-list" id="mode-list">
+        <button class="btn active" data-mode="0"><span>1. Кольцо</span><span class="key-num">1</span></button>
+        <button class="btn" data-mode="1"><span>2. Слои</span><span class="key-num">2</span></button>
+        <button class="btn" data-mode="2"><span>3. Плинко</span><span class="key-num">3</span></button>
+        <button class="btn" data-mode="3"><span>4. Дуэль</span><span class="key-num">4</span></button>
+        <button class="btn" data-mode="4"><span>5. Стена</span><span class="key-num">5</span></button>
+      </div>
+
+      <div class="action-grid">
+        <button class="btn center" id="btn-reset">Сброс</button>
+        <button class="btn center accent" id="btn-random">Рандом</button>
+        <button class="btn full" id="btn-add">+1 шарик</button>
+      </div>
+
+      <button class="btn toggle-btn" id="btn-auto">
+        <span>Финал:</span>
+        <span class="toggle-pill" id="auto-label">Авто-сброс</span>
+      </button>
+      <div class="hint">Тап по полю — спавн • <b>H</b> или <b>✕</b> — свернуть</div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // КОНСТАНТЫ И НАСТРОЙКИ ДВИЖКА
+      // =========================================================================
+      const W = 540;
+      const H = 960;
+      const MAX_BALLS = 320;
+      const MAX_PARTICLES = 650;
+      const FIXED_DT = 1 / 120; // Стабильный фиксированный шаг 1/120 с
+      const SUBSTEPS = 2;       // 240 Гц эффективной точности коллизий
+
+      const PALETTES = [
+        { bgTop: '#060812', bgBot: '#0b1022', colors: ['#38bdf8', '#a855f7', '#f43f5e', '#fbbf24', '#34d399'], gold: '#fbbf24' },
+        { bgTop: '#0d0614', bgBot: '#190a24', colors: ['#ff2a85', '#ff7b00', '#ffd000', '#00f0ff', '#c084fc'], gold: '#ffd000' },
+        { bgTop: '#040c11', bgBot: '#081a24', colors: ['#2dd4bf', '#38bdf8', '#818cf8', '#a3e635', '#f472b6'], gold: '#fde047' },
+        { bgTop: '#120508', bgBot: '#1d0a12', colors: ['#fb7185', '#f97316', '#facc15', '#c084fc', '#22d3ee'], gold: '#facc15' },
+        { bgTop: '#070914', bgBot: '#11152c', colors: ['#60a5fa', '#c084fc', '#f472b6', '#4ade80', '#fb923c'], gold: '#fcd34d' }
+      ];
+
+      // =========================================================================
+      // МАТЕМАТИЧЕСКИЕ УТИЛИТЫ
+      // =========================================================================
+      const rand = (min, max) => min + Math.random() * (max - min);
+      const randInt = (min, max) => Math.floor(rand(min, max + 1));
+      const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
+      const distSq = (x1, y1, x2, y2) => (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+      const normAngle = (a) => {
+        const r = a % (Math.PI * 2);
+        return r < 0 ? r + Math.PI * 2 : r;
+      };
+      const angleDiff = (a, b) => {
+        let d = normAngle(a) - normAngle(b);
+        if (d > Math.PI) d -= Math.PI * 2;
+        if (d < -Math.PI) d += Math.PI * 2;
+        return d;
+      };
+
+      // =========================================================================
+      // ЗВУКОВОЙ ДВИЖОК (Web Audio API: пентатоника / маримба + компрессор)
+      // =========================================================================
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.master = null;
+          this.compressor = null;
+          this.enabled = false;
+          this.muted = false;
+          this.lastPlayTime = 0;
+          this.activeVoices = 0;
+          this.maxVoices = 12;
+          this.scale = [
+            261.63, 293.66, 329.63, 392.00, 440.00,
+            523.25, 587.33, 659.25, 783.99, 880.00,
+            1046.50, 1174.66, 1318.51, 1567.98
+          ];
+        }
+
+        init() {
+          if (this.ctx) {
+            if (this.ctx.state === 'suspended') this.ctx.resume();
+            this.enabled = true;
+            this.updateBadge();
+            return;
+          }
+          try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            this.ctx = new AudioCtx();
+            this.compressor = this.ctx.createDynamicsCompressor();
+            this.compressor.threshold.setValueAtTime(-18, this.ctx.currentTime);
+            this.compressor.knee.setValueAtTime(24, this.ctx.currentTime);
+            this.compressor.ratio.setValueAtTime(12, this.ctx.currentTime);
+            this.compressor.attack.setValueAtTime(0.003, this.ctx.currentTime);
+            this.compressor.release.setValueAtTime(0.15, this.ctx.currentTime);
+
+            this.master = this.ctx.createGain();
+            this.master.gain.setValueAtTime(0.32, this.ctx.currentTime);
+
+            this.compressor.connect(this.master);
+            this.master.connect(this.ctx.destination);
+            this.enabled = true;
+            this.updateBadge();
+          } catch (e) {
+            this.enabled = false;
+          }
+        }
+
+        toggleMute() {
+          if (!this.enabled) {
+            this.init();
+            return;
+          }
+          this.muted = !this.muted;
+          if (this.master && this.ctx) {
+            this.master.gain.setTargetAtTime(this.muted ? 0 : 0.32, this.ctx.currentTime, 0.02);
+          }
+          this.updateBadge();
+        }
+
+        updateBadge() {
+          const el = document.getElementById('btn-sound');
+          if (!el) return;
+          if (!this.enabled) {
+            el.textContent = 'Звук';
+            el.classList.remove('on');
+          } else if (this.muted) {
+            el.textContent = 'Выкл';
+            el.classList.remove('on');
+          } else {
+            el.textContent = 'Вкл';
+            el.classList.add('on');
+          }
+        }
+
+        playNote(combo = 1, type = 'hit', volume = 0.2) {
+          if (!this.enabled || this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const minInterval = type === 'hit' ? 0.03 : 0.02;
+          if (now - this.lastPlayTime < minInterval || this.activeVoices >= this.maxVoices) return;
+          this.lastPlayTime = now;
+          this.activeVoices++;
+
+          const idx = clamp(Math.floor((combo - 1) * 0.5) + (type === 'clone' ? 3 : 0), 0, this.scale.length - 1);
+          const baseFreq = this.scale[idx];
+
+          const gain = this.ctx.createGain();
+          gain.connect(this.compressor);
+          const osc1 = this.ctx.createOscillator();
+          const osc2 = this.ctx.createOscillator();
+
+          let dur = 0.14;
+          if (type === 'bomb' || type === 'ko') {
+            osc1.type = 'triangle';
+            osc2.type = 'sine';
+            osc1.frequency.setValueAtTime(type === 'ko' ? 180 : 140, now);
+            osc1.frequency.exponentialRampToValueAtTime(38, now + 0.3);
+            osc2.frequency.setValueAtTime(85, now);
+            osc2.frequency.exponentialRampToValueAtTime(28, now + 0.3);
+            dur = 0.32;
+            volume = 0.34;
+          } else if (type === 'tp') {
+            osc1.type = 'sine';
+            osc2.type = 'triangle';
+            osc1.frequency.setValueAtTime(baseFreq * 0.75, now);
+            osc1.frequency.exponentialRampToValueAtTime(baseFreq * 1.6, now + 0.18);
+            osc2.frequency.setValueAtTime(baseFreq * 1.2, now);
+            osc2.frequency.exponentialRampToValueAtTime(baseFreq * 2.2, now + 0.18);
+            dur = 0.2;
+            volume = 0.22;
+          } else if (type === 'break' || type === 'clone') {
+            osc1.type = 'sine';
+            osc2.type = 'triangle';
+            osc1.frequency.setValueAtTime(baseFreq, now);
+            osc2.frequency.setValueAtTime(baseFreq * 1.5, now);
+            dur = 0.22;
+            volume = 0.24;
+          } else if (type === 'reset') {
+            osc1.type = 'sine';
+            osc2.type = 'triangle';
+            osc1.frequency.setValueAtTime(523.25, now);
+            osc1.frequency.exponentialRampToValueAtTime(261.63, now + 0.32);
+            osc2.frequency.setValueAtTime(659.25, now);
+            osc2.frequency.exponentialRampToValueAtTime(329.63, now + 0.32);
+            dur = 0.34;
+            volume = 0.26;
+          } else {
+            osc1.type = 'sine';
+            osc2.type = 'triangle';
+            osc1.frequency.setValueAtTime(baseFreq, now);
+            osc2.frequency.setValueAtTime(baseFreq * 2, now);
+            dur = 0.13;
+          }
+
+          const g2 = this.ctx.createGain();
+          g2.gain.setValueAtTime(type === 'hit' ? 0.18 : 0.28, now);
+          osc1.connect(gain);
+          osc2.connect(g2);
+          g2.connect(gain);
+
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(volume, now + 0.006);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + dur + 0.02);
+          osc2.stop(now + dur + 0.02);
+
+          osc1.onended = () => {
+            this.activeVoices = Math.max(0, this.activeVoices - 1);
+            gain.disconnect();
+            g2.disconnect();
+          };
+        }
+      }
+
+      // =========================================================================
+      // ЧАСТИЦЫ, ВОЛНЫ И ВСПОМОГАТЕЛЬНЫЕ ЭФФЕКТЫ
+      // =========================================================================
+      class Effects {
+        constructor() {
+          this.particles = [];
+          this.waves = [];
+        }
+
+        clear() {
+          this.particles.length = 0;
+          this.waves.length = 0;
+        }
+
+        burst(x, y, color, count = 12, speed = 220, size = 3) {
+          for (let i = 0; i < count; i++) {
+            if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+            const a = Math.random() * Math.PI * 2;
+            const sp = rand(speed * 0.25, speed);
+            this.particles.push({
+              x, y,
+              vx: Math.cos(a) * sp,
+              vy: Math.sin(a) * sp,
+              life: 1,
+              decay: rand(1.5, 2.9),
+              size: rand(size * 0.6, size * 1.35),
+              color
+            });
+          }
+        }
+
+        wave(x, y, maxR, color, lineWidth = 4) {
+          this.waves.push({ x, y, r: 8, maxR, color, life: 1, lineWidth });
+        }
+
+        update(dt) {
+          for (let i = this.particles.length - 1; i >= 0; i--) {
+            const p = this.particles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vx *= 0.96;
+            p.vy *= 0.96;
+            p.life -= p.decay * dt;
+            if (p.life <= 0) this.particles.splice(i, 1);
+          }
+          for (let i = this.waves.length - 1; i >= 0; i--) {
+            const w = this.waves[i];
+            w.life -= 2.4 * dt;
+            w.r = w.maxR * (1 - w.life * w.life);
+            if (w.life <= 0) this.waves.splice(i, 1);
+          }
+        }
+
+        draw(ctx) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < this.particles.length; i++) {
+            const p = this.particles[i];
+            ctx.globalAlpha = clamp(p.life, 0, 1);
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          for (let i = 0; i < this.waves.length; i++) {
+            const w = this.waves[i];
+            ctx.globalAlpha = clamp(w.life, 0, 1) * 0.85;
+            ctx.strokeStyle = w.color;
+            ctx.lineWidth = w.lineWidth * w.life;
+            ctx.beginPath();
+            ctx.arc(w.x, w.y, Math.max(1, w.r), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      // =========================================================================
+      // ГЕОМЕТРИЯ ДЛЯ ЧЕСТНЫХ КОЛЛИЗИЙ КВАДРАТОВ (OBB / SAT) В РЕЖИМЕ 4
+      // =========================================================================
+      function getOBBCorners(b) {
+        const hs = b.r * 0.88; // полуразмер квадрата
+        const c = Math.cos(b.rot || 0);
+        const s = Math.sin(b.rot || 0);
+        return [
+          { x: b.x + (-hs * c - -hs * s), y: b.y + (-hs * s + -hs * c) },
+          { x: b.x + (hs * c - -hs * s),  y: b.y + (hs * s + -hs * c) },
+          { x: b.x + (hs * c - hs * s),   y: b.y + (hs * s + hs * c) },
+          { x: b.x + (-hs * c - hs * s),  y: b.y + (-hs * s + hs * c) }
+        ];
+      }
+
+      function collideCircleOBB(circle, box) {
+        const c = Math.cos(-(box.rot || 0));
+        const s = Math.sin(-(box.rot || 0));
+        const dx = circle.x - box.x;
+        const dy = circle.y - box.y;
+        const lx = dx * c - dy * s;
+        const ly = dx * s + dy * c;
+        const hs = box.r * 0.88;
+        const cx = clamp(lx, -hs, hs);
+        const cy = clamp(ly, -hs, hs);
+        const dlx = lx - cx;
+        const dly = ly - cy;
+        const d2 = dlx * dlx + dly * dly;
+        if (d2 >= circle.r * circle.r) return null;
+
+        let nxL, nyL, overlap;
+        if (d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          nxL = dlx / d;
+          nyL = dly / d;
+          overlap = circle.r - d;
+        } else {
+          const ox = hs - Math.abs(lx);
+          const oy = hs - Math.abs(ly);
+          if (ox < oy) {
+            nxL = lx < 0 ? -1 : 1;
+            nyL = 0;
+            overlap = ox + circle.r;
+          } else {
+            nxL = 0;
+            nyL = ly < 0 ? -1 : 1;
+            overlap = oy + circle.r;
+          }
+        }
+        // Перевод нормали обратно в мировые координаты (от box к circle)
+        const wc = Math.cos(box.rot || 0);
+        const ws = Math.sin(box.rot || 0);
+        return {
+          nx: nxL * wc - nyL * ws,
+          ny: nxL * ws + nyL * wc,
+          overlap
+        };
+      }
+
+      function collideOBBOBB(a, b) {
+        const ca = getOBBCorners(a);
+        const cb = getOBBCorners(b);
+        const axes = [
+          { x: Math.cos(a.rot || 0), y: Math.sin(a.rot || 0) },
+          { x: -Math.sin(a.rot || 0), y: Math.cos(a.rot || 0) },
+          { x: Math.cos(b.rot || 0), y: Math.sin(b.rot || 0) },
+          { x: -Math.sin(b.rot || 0), y: Math.cos(b.rot || 0) }
+        ];
+        let minOverlap = Infinity;
+        let bestAxis = null;
+        for (let axis of axes) {
+          let minA = Infinity, maxA = -Infinity;
+          for (let p of ca) {
+            const proj = p.x * axis.x + p.y * axis.y;
+            if (proj < minA) minA = proj;
+            if (proj > maxA) maxA = proj;
+          }
+          let minB = Infinity, maxB = -Infinity;
+          for (let p of cb) {
+            const proj = p.x * axis.x + p.y * axis.y;
+            if (proj < minB) minB = proj;
+            if (proj > maxB) maxB = proj;
+          }
+          const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
+          if (overlap <= 0) return null;
+          if (overlap < minOverlap) {
+            minOverlap = overlap;
+            bestAxis = axis;
+          }
+        }
+        const dir = (b.x - a.x) * bestAxis.x + (b.y - a.y) * bestAxis.y;
+        const sign = dir < 0 ? -1 : 1;
+        return { nx: bestAxis.x * sign, ny: bestAxis.y * sign, overlap: minOverlap };
+      }
+
+      // =========================================================================
+      // ГЛАВНЫЙ КЛАСС СИМУЛЯЦИИ
+      // =========================================================================
+      class PhysicsHub {
+        constructor(canvas) {
+          this.canvas = canvas;
+          this.ctx = canvas.getContext('2d', { alpha: false });
+          this.sound = new SoundEngine();
+          this.fx = new Effects();
+
+          this.mode = 0;
+          this.autoNextMode = false;
+          this.paletteIdx = 0;
+          this.palette = PALETTES[0];
+
+          this.cfg = {
+            gravity: 660,
+            restitution: 0.86,
+            speedScale: 1.0,
+            patternSeed: 0
+          };
+
+          this.balls = [];
+          this.combo = 1;
+          this.comboTimer = 0;
+          this.progress = 0;
+          this.shake = 0;
+          this.time = 0;
+
+          this.resetting = false;
+          this.resetTimer = 0;
+          this.resetBanner = '';
+
+          this.m1 = {};
+          this.m2 = {};
+          this.m3 = {};
+          this.m4 = {};
+          this.m5 = {};
+
+          this.hudCountLabel = document.getElementById('hud-count-label');
+          this.hudBalls = document.getElementById('hud-balls');
+          this.hudCombo = document.getElementById('hud-combo');
+          this.hudProg = document.getElementById('hud-prog');
+
+          this.resize();
+          this.initMode(this.mode);
+        }
+
+        resize() {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          this.canvas.width = W * dpr;
+          this.canvas.height = H * dpr;
+          this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        pickColor(i = null) {
+          const arr = this.palette.colors;
+          if (i === null) return arr[Math.floor(Math.random() * arr.length)];
+          return arr[Math.abs(i) % arr.length];
+        }
+
+        addCombo(amount = 1) {
+          this.combo = Math.min(99, this.combo + amount);
+          this.comboTimer = 1.6;
+        }
+
+        addShake(px = 2.4) {
+          this.shake = Math.min(3.5, Math.max(this.shake, px));
+        }
+
+        triggerReset(reasonText = 'СБРОС') {
+          if (this.resetting) return;
+          this.resetting = true;
+          this.resetTimer = 0.9;
+          this.resetBanner = reasonText;
+          this.sound.playNote(10, 'reset', 0.3);
+          this.fx.wave(W / 2, H / 2, W * 0.9, this.palette.gold, 8);
+        }
+
+        randomize() {
+          this.paletteIdx = (this.paletteIdx + randInt(1, PALETTES.length - 1)) % PALETTES.length;
+          this.palette = PALETTES[this.paletteIdx];
+          this.cfg.gravity = rand(520, 880);
+          this.cfg.restitution = rand(0.8, 0.94);
+          this.cfg.speedScale = rand(0.85, 1.3);
+          this.cfg.patternSeed = randInt(0, 9999);
+          this.initMode(this.mode);
+        }
+
+        setMode(idx) {
+          this.mode = ((idx % 5) + 5) % 5;
+          document.querySelectorAll('#mode-list .btn').forEach((b) => {
+            b.classList.toggle('active', Number(b.dataset.mode) === this.mode);
+          });
+          this.initMode(this.mode);
+        }
+
+        initMode(modeIdx) {
+          this.balls = [];
+          this.fx.clear();
+          this.combo = 1;
+          this.comboTimer = 0;
+          this.progress = 0;
+          this.shake = 0;
+          this.resetting = false;
+          this.resetTimer = 0;
+
+          if (modeIdx === 0) this.initMode1();
+          else if (modeIdx === 1) this.initMode2();
+          else if (modeIdx === 2) this.initMode3();
+          else if (modeIdx === 3) this.initMode4();
+          else if (modeIdx === 4) this.initMode5();
+        }
+
+        spawnBall(x, y, vx, vy, r = 8.5, color = null, extra = {}) {
+          if (this.balls.length >= MAX_BALLS) return null;
+          const b = {
+            x, y, vx, vy, r,
+            color: color || this.pickColor(),
+            trail: [],
+            cd: 0,
+            ...extra
+          };
+          this.balls.push(b);
+          return b;
+        }
+
+        // Упругие столкновения шариков друг с другом (без слипания и «попкорна»)
+        resolveBallCollisions(restitution = 0.82) {
+          const n = this.balls.length;
+          for (let i = 0; i < n; i++) {
+            const a = this.balls[i];
+            for (let j = i + 1; j < n; j++) {
+              const b = this.balls[j];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const minD = a.r + b.r;
+              const d2 = dx * dx + dy * dy;
+              if (d2 < minD * minD && d2 > 0.00001) {
+                const d = Math.sqrt(d2);
+                const nx = dx / d;
+                const ny = dy / d;
+                const overlap = (minD - d) * 0.51;
+                a.x -= nx * overlap;
+                a.y -= ny * overlap;
+                b.x += nx * overlap;
+                b.y += ny * overlap;
+
+                const rvx = b.vx - a.vx;
+                const rvy = b.vy - a.vy;
+                const vn = rvx * nx + rvy * ny;
+                if (vn < 0) {
+                  // Мягкое гашение очень малых скоростей, чтобы не было дрожания
+                  const effRest = Math.abs(vn) < 35 ? 0.15 : restitution;
+                  const imp = -(1 + effRest) * vn * 0.5;
+                  a.vx -= imp * nx;
+                  a.vy -= imp * ny;
+                  b.vx += imp * nx;
+                  b.vy += imp * ny;
+                }
+              }
+            }
+          }
+        }
+
+        spawnUserBall(px = null, py = null) {
+          const x = px !== null ? clamp(px, 30, W - 30) : W / 2 + rand(-50, 50);
+          const y = py !== null ? clamp(py, 75, H - 100) : 130;
+
+          if (this.mode === 0) {
+            const m = this.m1;
+            const sx = px !== null ? clamp(x, m.cx - m.radius * 0.55, m.cx + m.radius * 0.55) : m.nozzleX;
+            const sy = px !== null ? clamp(y, m.cy - m.radius * 0.55, m.cy + m.radius * 0.35) : m.cy - m.radius * 0.52;
+            this.spawnBall(sx, sy, rand(-65, 65), rand(20, 80), 8.5, null, { inside: true });
+            this.fx.burst(sx, sy, this.palette.gold, 8, 130, 2.5);
+          } else if (this.mode === 1) {
+            const a = rand(0, Math.PI * 2);
+            const sp = 240 * this.cfg.speedScale;
+            this.spawnBall(W / 2, H / 2, Math.cos(a) * sp, Math.sin(a) * sp, 7.5);
+            this.fx.burst(W / 2, H / 2, this.palette.colors[0], 10, 140, 2.5);
+          } else if (this.mode === 2) {
+            const sx = px !== null ? x : W / 2 + rand(-90, 90);
+            this.spawnBall(sx, 82, rand(-45, 45), 25, 7.5);
+          } else if (this.mode === 3) {
+            // В Дуэли тап спавнит бонусный кристалл
+            const m = this.m4;
+            const types = ['heal', 'buff', 'drone'];
+            const type = types[randInt(0, 2)];
+            m.crystals.push({
+              x: clamp(x, m.cx - m.arenaR + 36, m.cx + m.arenaR - 36),
+              y: clamp(y, m.cy - m.arenaR + 36, m.cy + m.arenaR - 36),
+              r: 11,
+              type,
+              pulse: 0
+            });
+          } else if (this.mode === 4) {
+            const a = rand(0.35, Math.PI - 0.35);
+            const sp = 420 * this.cfg.speedScale;
+            this.spawnBall(x, Math.min(y, 260), Math.cos(a) * sp, Math.sin(a) * sp, 8.5);
+          }
+          this.sound.playNote(this.combo, 'hit', 0.18);
+        }
+
+        // =======================================================================
+        // РЕЖИМ 1: КОЛЬЦО С УДВОЕНИЕМ
+        // =======================================================================
+        initMode1() {
+          this.m1 = {
+            cx: W / 2,
+            cy: H * 0.56,
+            radius: rand(175, 205),
+            thickness: 12,
+            angle: rand(0, Math.PI * 2),
+            angVel: (Math.random() < 0.5 ? 1 : -1) * rand(0.9, 1.45) * this.cfg.speedScale,
+            gapSize: rand(0.65, 0.85),
+            goldOffset: Math.PI,
+            goldSize: 0.72,
+            nozzleX: W / 2,
+            nozzlePhase: 0,
+            nozzleFlash: 0,
+            spawnTimer: 1.5,
+            goldFlash: 0
+          };
+          for (let i = 0; i < 3; i++) {
+            this.spawnBall(this.m1.cx + rand(-40, 40), this.m1.cy - 60 + i * 16, rand(-90, 90), rand(-40, 40), 8.5, null, { inside: true });
+          }
+        }
+
+        dropIntoRing(count = 1, flashColor = null) {
+          const m = this.m1;
+          m.nozzleFlash = 1;
+          const dropY = m.cy - m.radius + 26;
+          for (let k = 0; k < count; k++) {
+            const sx = clamp(m.nozzleX + rand(-18, 18), m.cx - m.radius * 0.45, m.cx + m.radius * 0.45);
+            this.spawnBall(sx, dropY, rand(-75, 75), rand(40, 110), 8.5, this.pickColor(), { inside: true, cd: 0.4 });
+          }
+          this.fx.burst(m.nozzleX, dropY - 8, flashColor || this.palette.gold, 10, 140, 2.6);
+        }
+
+        updateMode1(dt, subDt) {
+          const m = this.m1;
+          m.nozzlePhase += dt * 1.3 * this.cfg.speedScale;
+          m.nozzleX = m.cx + Math.sin(m.nozzlePhase) * (m.radius * 0.36);
+          if (m.goldFlash > 0) m.goldFlash = Math.max(0, m.goldFlash - dt * 4);
+          if (m.nozzleFlash > 0) m.nozzleFlash = Math.max(0, m.nozzleFlash - dt * 4);
+
+          m.spawnTimer -= dt;
+          if (m.spawnTimer <= 0 && this.balls.length < 10) {
+            m.spawnTimer = 2.0;
+            this.dropIntoRing(1);
+          }
+
+          for (let s = 0; s < SUBSTEPS; s++) {
+            m.angle = normAngle(m.angle + m.angVel * subDt);
+
+            for (let i = this.balls.length - 1; i >= 0; i--) {
+              const b = this.balls[i];
+              if (b.cd > 0) b.cd -= subDt;
+              b.vy += this.cfg.gravity * subDt;
+              // Лёгкое воздушное трение
+              b.vx *= 0.9994;
+              b.vy *= 0.9994;
+              b.x += b.vx * subDt;
+              b.y += b.vy * subDt;
+
+              const dx = b.x - m.cx;
+              const dy = b.y - m.cy;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              const ang = normAngle(Math.atan2(dy, dx));
+              const dGap = Math.abs(angleDiff(ang, m.angle));
+              const inGap = dGap < m.gapSize * 0.5;
+              const dGold = Math.abs(angleDiff(ang, m.angle + m.goldOffset));
+              const onGold = dGold < m.goldSize * 0.5;
+
+              const innerR = m.radius - m.thickness * 0.5 - b.r;
+
+              if (dist > innerR) {
+                if (inGap) {
+                  // Вылет через прорезь -> испаряется в искрах, сверху в кольцо падают 2 новых шарика!
+                  if (dist > m.radius + m.thickness * 0.6) {
+                    const bx = b.x, by = b.y, col = b.color;
+                    this.balls.splice(i, 1);
+                    this.addCombo(1);
+                    this.sound.playNote(this.combo, 'clone', 0.24);
+                    this.fx.burst(bx, by, col, 16, 220, 3);
+                    this.fx.wave(bx, by, 48, this.palette.gold, 3);
+                    this.dropIntoRing(2, col);
+                    continue;
+                  }
+                } else {
+                  // Столкновение с внутренней стенкой кольца
+                  const nx = dx / dist;
+                  const ny = dy / dist;
+                  b.x = m.cx + nx * innerR;
+                  b.y = m.cy + ny * innerR;
+
+                  const vn = b.vx * nx + b.vy * ny;
+                  if (vn > 0) {
+                    // Мягкое гашение малых отскоков на дне, чтобы не было "попкорна"
+                    const rest = vn < 42 ? 0.18 : this.cfg.restitution * 0.92;
+                    b.vx -= (1 + rest) * vn * nx;
+                    b.vy -= (1 + rest) * vn * ny;
+
+                    // Плавное сцепление с вращением кольца
+                    const tx = -ny, ty = nx;
+                    const ringSpeed = m.angVel * m.radius * 0.16;
+                    b.vx += tx * ringSpeed * 0.25;
+                    b.vy += ty * ringSpeed * 0.25;
+
+                    if (onGold && b.cd <= 0) {
+                      b.cd = 0.55;
+                      m.goldFlash = 1;
+                      this.addCombo(1);
+                      this.sound.playNote(this.combo, 'clone', 0.22);
+                      this.fx.burst(b.x, b.y, this.palette.gold, 14, 210, 3);
+                      this.spawnBall(b.x - nx * 6, b.y - ny * 6, b.vx * 0.85 + rand(-90, 90), b.vy * 0.85 - rand(40, 110), b.r, this.pickColor(), { inside: true, cd: 0.6 });
+                    } else if (vn > 60) {
+                      this.sound.playNote(this.combo, 'hit', 0.13);
+                    }
+                  }
+                }
+              }
+            }
+
+            // Полноценные упругие столкновения шариков друг с другом
+            this.resolveBallCollisions(0.8);
+          }
+
+          this.progress = Math.min(100, Math.round((this.balls.length / MAX_BALLS) * 100));
+          if (this.balls.length >= MAX_BALLS) this.triggerReset('ЛИМИТ ШАРИКОВ');
+        }
+
+        drawMode1(ctx) {
+          const m = this.m1;
+          const funnelY = m.cy - m.radius - 32;
+
+          // Верхняя направляющая воронка/сопло
+          ctx.save();
+          ctx.translate(m.nozzleX, funnelY);
+          ctx.fillStyle = '#141c30';
+          ctx.strokeStyle = m.nozzleFlash > 0.1 ? this.palette.gold : this.palette.colors[0];
+          ctx.shadowColor = m.nozzleFlash > 0.1 ? this.palette.gold : this.palette.colors[0];
+          ctx.shadowBlur = 10 + m.nozzleFlash * 14;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(-24, -14);
+          ctx.lineTo(24, -14);
+          ctx.lineTo(11, 14);
+          ctx.lineTo(-11, 14);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Луч-подсветка внутрь кольца при спавне
+          if (m.nozzleFlash > 0.05) {
+            ctx.globalAlpha = m.nozzleFlash * 0.45;
+            ctx.fillStyle = this.palette.gold;
+            ctx.beginPath();
+            ctx.moveTo(-9, 14);
+            ctx.lineTo(9, 14);
+            ctx.lineTo(22, 65);
+            ctx.lineTo(-22, 65);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Кольцо с прорезью и золотой гранью
+          ctx.save();
+          ctx.translate(m.cx, m.cy);
+          ctx.lineCap = 'round';
+          const startGap = m.angle + m.gapSize * 0.5;
+          const endGap = m.angle + Math.PI * 2 - m.gapSize * 0.5;
+
+          ctx.strokeStyle = this.palette.colors[0];
+          ctx.shadowColor = this.palette.colors[0];
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = m.thickness;
+          ctx.beginPath();
+          ctx.arc(0, 0, m.radius, startGap, endGap);
+          ctx.stroke();
+
+          const gStart = m.angle + m.goldOffset - m.goldSize * 0.5;
+          const gEnd = m.angle + m.goldOffset + m.goldSize * 0.5;
+          ctx.strokeStyle = m.goldFlash > 0.1 ? '#ffffff' : this.palette.gold;
+          ctx.shadowColor = this.palette.gold;
+          ctx.shadowBlur = 18 + m.goldFlash * 16;
+          ctx.lineWidth = m.thickness + 3;
+          ctx.beginPath();
+          ctx.arc(0, 0, m.radius, gStart, gEnd);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // =======================================================================
+        // РЕЖИМ 2: ПОБЕГ ПО СЛОЯМ (8-12 концентрических колец)
+        // =======================================================================
+        initMode2() {
+          const count = randInt(8, 12);
+          const rings = [];
+          const minR = 54;
+          const maxR = 242;
+          const step = (maxR - minR) / (count - 1);
+
+          for (let i = 0; i < count; i++) {
+            rings.push({
+              r: minR + i * step,
+              angle: rand(0, Math.PI * 2),
+              angVel: (i % 2 === 0 ? 1 : -1) * rand(0.55, 1.5) * this.cfg.speedScale,
+              gap: rand(0.58, 0.85),
+              color: this.pickColor(i),
+              broken: false,
+              flash: 0
+            });
+          }
+
+          this.m2 = { cx: W / 2, cy: H * 0.53, rings, total: count, brokenCount: 0 };
+          const a = rand(0, Math.PI * 2);
+          const sp = 250 * this.cfg.speedScale;
+          this.spawnBall(this.m2.cx, this.m2.cy, Math.cos(a) * sp, Math.sin(a) * sp, 7.5, '#ffffff');
+        }
+
+        updateMode2(dt, subDt) {
+          const m = this.m2;
+          for (let s = 0; s < SUBSTEPS; s++) {
+            for (let r of m.rings) {
+              if (!r.broken) {
+                r.angle = normAngle(r.angle + r.angVel * subDt);
+                if (r.flash > 0) r.flash = Math.max(0, r.flash - subDt * 5);
+              }
+            }
+
+            for (let i = this.balls.length - 1; i >= 0; i--) {
+              const b = this.balls[i];
+              b.vy += this.cfg.gravity * 0.25 * subDt;
+              b.x += b.vx * subDt;
+              b.y += b.vy * subDt;
+
+              const sp = Math.hypot(b.vx, b.vy);
+              if (sp > 680) {
+                b.vx = (b.vx / sp) * 680;
+                b.vy = (b.vy / sp) * 680;
+              }
+
+              if (b.x - b.r < 10) { b.x = 10 + b.r; b.vx = Math.abs(b.vx); }
+              if (b.x + b.r > W - 10) { b.x = W - 10 - b.r; b.vx = -Math.abs(b.vx); }
+              if (b.y - b.r < 60) { b.y = 60 + b.r; b.vy = Math.abs(b.vy); }
+              if (b.y + b.r > H - 10) { b.y = H - 10 - b.r; b.vy = -Math.abs(b.vy); }
+
+              const dx = b.x - m.cx;
+              const dy = b.y - m.cy;
+              const dist = Math.hypot(dx, dy) || 0.001;
+              const ang = normAngle(Math.atan2(dy, dx));
+
+              for (let k = 0; k < m.rings.length; k++) {
+                const ring = m.rings[k];
+                if (ring.broken) continue;
+
+                const dGap = Math.abs(angleDiff(ang, ring.angle));
+                const inGap = dGap < ring.gap * 0.5;
+                const innerR = ring.r - 4 - b.r;
+                const outerR = ring.r + 4 + b.r;
+
+                if (dist > innerR && dist < outerR) {
+                  if (inGap) {
+                    ring.broken = true;
+                    m.brokenCount++;
+                    this.addCombo(2);
+                    this.addShake(2.4);
+                    this.sound.playNote(this.combo, 'break', 0.26);
+                    for (let p = 0; p < 22; p++) {
+                      const pa = (p / 22) * Math.PI * 2;
+                      this.fx.burst(m.cx + Math.cos(pa) * ring.r, m.cy + Math.sin(pa) * ring.r, ring.color, 2, 160, 2.8);
+                    }
+                    this.fx.wave(m.cx, m.cy, ring.r + 30, ring.color, 4);
+
+                    if (Math.random() < 0.5 && this.balls.length < MAX_BALLS) {
+                      const spread = rand(-0.45, 0.45);
+                      const ca = Math.atan2(b.vy, b.vx) + spread;
+                      const csp = Math.hypot(b.vx, b.vy);
+                      this.spawnBall(b.x, b.y, Math.cos(ca) * csp, Math.sin(ca) * csp, b.r, this.pickColor(k));
+                    }
+                  } else {
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+                    const pushOut = dist >= ring.r;
+                    b.x = m.cx + nx * (pushOut ? outerR : innerR);
+                    b.y = m.cy + ny * (pushOut ? outerR : innerR);
+                    const dot = b.vx * nx + b.vy * ny;
+                    if ((pushOut && dot < 0) || (!pushOut && dot > 0)) {
+                      const boost = 1.035;
+                      b.vx = (b.vx - 2 * dot * nx) * boost;
+                      b.vy = (b.vy - 2 * dot * ny) * boost;
+                      ring.flash = 1;
+                      this.sound.playNote(this.combo, 'hit', 0.15);
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          this.progress = Math.round((m.brokenCount / m.total) * 100);
+          if (m.brokenCount >= m.total) this.triggerReset('ВСЕ КОЛЬЦА ПРОБИТЫ!');
+          else if (this.balls.length >= MAX_BALLS) this.triggerReset('ЛИМИТ ШАРИКОВ');
+        }
+
+        drawMode2(ctx) {
+          const m = this.m2;
+          ctx.save();
+          ctx.translate(m.cx, m.cy);
+          ctx.lineCap = 'round';
+          for (let r of m.rings) {
+            if (r.broken) continue;
+            const start = r.angle + r.gap * 0.5;
+            const end = r.angle + Math.PI * 2 - r.gap * 0.5;
+            ctx.strokeStyle = r.flash > 0.1 ? '#ffffff' : r.color;
+            ctx.shadowColor = r.color;
+            ctx.shadowBlur = 12 + r.flash * 12;
+            ctx.lineWidth = 6.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, r.r, start, end);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        // =======================================================================
+        // РЕЖИМ 3: ПЛИНКО x2/x3 (коллизии шариков + перегородки + точные слоты)
+        // =======================================================================
+        initMode3() {
+          const pegs = [];
+          const rows = randInt(9, 11);
+          const startY = 175;
+          const endY = H - 150;
+          const rowGap = (endY - startY) / (rows - 1);
+          const isTriangle = this.cfg.patternSeed % 2 === 0;
+
+          for (let r = 0; r < rows; r++) {
+            const cols = isTriangle ? (4 + Math.floor(r * 0.65)) : (r % 2 === 0 ? 7 : 8);
+            const span = isTriangle ? Math.min(W - 84, cols * 52) : (W - 76);
+            const dx = cols > 1 ? span / (cols - 1) : 0;
+            const x0 = W / 2 - span / 2;
+            for (let c = 0; c < cols; c++) {
+              pegs.push({
+                x: x0 + c * dx,
+                y: startY + r * rowGap,
+                r: 6.5,
+                flash: 0,
+                color: this.pickColor(r)
+              });
+            }
+          }
+
+          const slots = [
+            { label: 'x2', type: 'x2', color: '#38bdf8' },
+            { label: 'Телепорт', type: 'tp', color: '#a855f7' },
+            { label: 'x3', type: 'x3', color: '#fbbf24' },
+            { label: 'Бомба', type: 'bomb', color: '#f43f5e' },
+            { label: '+1', type: '+1', color: '#34d399' }
+          ];
+          const sw = (W - 24) / slots.length;
+          const dividerTop = H - 118;
+          const dividers = [];
+          slots.forEach((s, i) => {
+            s.x = 12 + i * sw;
+            s.w = sw;
+            s.y = H - 72;
+            s.h = 58;
+            s.flash = 0;
+            if (i > 0) dividers.push({ x: s.x, topY: dividerTop, botY: H - 14, halfW: 3.5 });
+          });
+
+          this.m3 = { pegs, slots, dividers, spawnTimer: 0.4, topPulse: 0, topPulseColor: '#38bdf8' };
+          for (let i = 0; i < 4; i++) {
+            this.spawnBall(W / 2 + rand(-110, 110), 82 + i * 14, rand(-40, 40), 20, 7.5);
+          }
+        }
+
+        updateMode3(dt, subDt) {
+          const m = this.m3;
+          m.spawnTimer -= dt;
+          if (m.topPulse > 0) m.topPulse = Math.max(0, m.topPulse - dt * 3.2);
+          if (m.spawnTimer <= 0 && this.balls.length < 14) {
+            m.spawnTimer = 1.6;
+            this.spawnBall(W / 2 + rand(-95, 95), 80, rand(-40, 40), 25, 7.5);
+          }
+
+          for (let p of m.pegs) if (p.flash > 0) p.flash = Math.max(0, p.flash - dt * 4);
+          for (let sl of m.slots) if (sl.flash > 0) sl.flash = Math.max(0, sl.flash - dt * 3.5);
+
+          for (let s = 0; s < SUBSTEPS; s++) {
+            for (let i = this.balls.length - 1; i >= 0; i--) {
+              const b = this.balls[i];
+              b.vy += this.cfg.gravity * subDt;
+              b.x += b.vx * subDt;
+              b.y += b.vy * subDt;
+
+              if (b.x - b.r < 12) { b.x = 12 + b.r; b.vx = Math.abs(b.vx) * 0.78; }
+              if (b.x + b.r > W - 12) { b.x = W - 12 - b.r; b.vx = -Math.abs(b.vx) * 0.78; }
+
+              // Столкновение с колышками
+              for (let p of m.pegs) {
+                const dx = b.x - p.x;
+                const dy = b.y - p.y;
+                const minD = b.r + p.r;
+                const d2 = dx * dx + dy * dy;
+                if (d2 < minD * minD) {
+                  const d = Math.sqrt(d2) || 0.001;
+                  const nx = dx / d;
+                  const ny = dy / d;
+                  b.x = p.x + nx * minD;
+                  b.y = p.y + ny * minD;
+                  const dot = b.vx * nx + b.vy * ny;
+                  if (dot < 0) {
+                    b.vx -= (1 + 0.7) * dot * nx;
+                    b.vy -= (1 + 0.7) * dot * ny;
+                    b.vx += rand(-24, 24);
+                    p.flash = 1;
+                    this.sound.playNote(this.combo, 'hit', 0.13);
+                  }
+                }
+              }
+
+              // Физические вертикальные перегородки между слотами
+              for (let div of m.dividers) {
+                if (b.y + b.r > div.topY && b.y - b.r < div.botY) {
+                  // Верхний скруглённый торец перегородки
+                  if (b.y < div.topY) {
+                    const dx = b.x - div.x;
+                    const dy = b.y - div.topY;
+                    const minD = b.r + div.halfW;
+                    const d2 = dx * dx + dy * dy;
+                    if (d2 < minD * minD) {
+                      const d = Math.sqrt(d2) || 0.001;
+                      const nx = dx / d, ny = dy / d;
+                      b.x = div.x + nx * minD;
+                      b.y = div.topY + ny * minD;
+                      const dot = b.vx * nx + b.vy * ny;
+                      if (dot < 0) {
+                        b.vx -= 1.65 * dot * nx;
+                        b.vy -= 1.65 * dot * ny;
+                      }
+                    }
+                  } else {
+                    const dx = b.x - div.x;
+                    const minX = b.r + div.halfW;
+                    if (Math.abs(dx) < minX) {
+                      const sign = dx >= 0 ? 1 : -1;
+                      b.x = div.x + sign * minX;
+                      if (b.vx * sign < 0) b.vx = -b.vx * 0.65;
+                    }
+                  }
+                }
+              }
+
+              // Попадание в нижние ячейки
+              if (b.y + b.r >= H - 68) {
+                const slot = m.slots.find(sl => b.x >= sl.x && b.x <= sl.x + sl.w) || m.slots[0];
+                slot.flash = 1;
+                this.addCombo(1);
+
+                if (slot.type === 'tp') {
+                  // Мгновенный телепорт в случайную точку верхней/средней части поля
+                  this.sound.playNote(this.combo, 'tp', 0.22);
+                  this.fx.wave(b.x, b.y, 44, slot.color, 3.5);
+                  this.fx.burst(b.x, b.y, slot.color, 12, 160, 2.5);
+                  b.x = rand(55, W - 55);
+                  b.y = rand(120, H * 0.48);
+                  b.vx = rand(-150, 150);
+                  b.vy = rand(-90, 40);
+                  b.trail = [];
+                  this.fx.wave(b.x, b.y, 48, slot.color, 3.5);
+                  this.fx.burst(b.x, b.y, '#ffffff', 10, 150, 2.5);
+                } else if (slot.type === 'bomb') {
+                  this.addShake(3);
+                  this.sound.playNote(this.combo, 'bomb');
+                  this.fx.burst(b.x, b.y, slot.color, 26, 320, 3.5);
+                  this.fx.wave(b.x, b.y, 175, slot.color, 5);
+                  for (let ob of this.balls) {
+                    const dx = ob.x - b.x;
+                    const dy = ob.y - b.y;
+                    const d = Math.hypot(dx, dy);
+                    if (d > 1 && d < 210) {
+                      const f = (1 - d / 210) * 600;
+                      ob.vx += (dx / d) * f;
+                      ob.vy += (dy / d) * f - 240;
+                    }
+                  }
+                  // Сам шарик возвращается наверх
+                  b.x = W / 2 + rand(-120, 120);
+                  b.y = 82;
+                  b.vx = rand(-60, 60);
+                  b.vy = 20;
+                  b.trail = [];
+                } else {
+                  // +1 -> ровно 1 новый шарик сверху; x2 -> 2 новых; x3 -> 3 новых
+                  const count = slot.type === 'x3' ? 3 : slot.type === 'x2' ? 2 : 1;
+                  this.sound.playNote(this.combo, count > 1 ? 'clone' : 'hit', 0.2);
+                  this.fx.burst(b.x, H - 64, slot.color, 12, 180, 2.8);
+                  m.topPulse = 1;
+                  m.topPulseColor = slot.color;
+
+                  // Удаляем упавший шарик и запускаем ровно count новых сверху с визуальным импульсом
+                  this.balls.splice(i, 1);
+                  for (let k = 0; k < count; k++) {
+                    const sx = W / 2 + rand(-145, 145);
+                    this.spawnBall(sx, 80, rand(-75, 75), rand(15, 65), b.r, this.pickColor());
+                    this.fx.burst(sx, 80, slot.color, 5, 110, 2.2);
+                  }
+                }
+              }
+            }
+
+            // Полноценные столкновения шариков друг с другом
+            this.resolveBallCollisions(0.75);
+          }
+
+          this.progress = Math.min(100, Math.round((this.balls.length / MAX_BALLS) * 100));
+          if (this.balls.length >= MAX_BALLS) this.triggerReset('ПЛИНКО ЗАПОЛНЕНО!');
+        }
+
+        drawMode3(ctx) {
+          const m = this.m3;
+
+          // Верхний импульс при срабатывании x2/x3/+1
+          if (m.topPulse > 0.05) {
+            ctx.save();
+            ctx.globalAlpha = m.topPulse * 0.45;
+            const g = ctx.createLinearGradient(0, 62, 0, 140);
+            g.addColorStop(0, m.topPulseColor);
+            g.addColorStop(1, 'transparent');
+            ctx.fillStyle = g;
+            ctx.fillRect(14, 62, W - 28, 78);
+            ctx.restore();
+          }
+
+          // Колышки
+          for (let p of m.pegs) {
+            ctx.save();
+            const rr = p.r + p.flash * 3.5;
+            ctx.fillStyle = p.flash > 0.15 ? '#ffffff' : p.color;
+            ctx.shadowColor = p.color;
+            ctx.shadowBlur = 8 + p.flash * 14;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Вертикальные разделительные перегородки
+          ctx.save();
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+          ctx.shadowColor = '#38bdf8';
+          ctx.shadowBlur = 6;
+          for (let div of m.dividers) {
+            ctx.beginPath();
+            ctx.roundRect(div.x - div.halfW, div.topY, div.halfW * 2, div.botY - div.topY, 3);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          // Нижние ячейки
+          for (let sl of m.slots) {
+            ctx.save();
+            ctx.fillStyle = sl.flash > 0.1 ? sl.color : 'rgba(15, 23, 42, 0.88)';
+            ctx.strokeStyle = sl.color;
+            ctx.lineWidth = 2;
+            ctx.shadowColor = sl.color;
+            ctx.shadowBlur = 10 + sl.flash * 14;
+            ctx.beginPath();
+            ctx.roundRect(sl.x + 5, sl.y, sl.w - 10, sl.h, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = sl.flash > 0.25 ? '#05060a' : '#ffffff';
+            ctx.font = '700 12.5px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(sl.label, sl.x + sl.w / 2, sl.y + sl.h / 2);
+            ctx.restore();
+          }
+        }
+
+        // =======================================================================
+        // РЕЖИМ 4: ДУЭЛЬ ФИГУР (HP, выбывание, честные OBB/Circle, шипы, дроны)
+        // =======================================================================
+        initMode4() {
+          const teamCount = randInt(2, 4);
+          const isCircleArena = this.cfg.patternSeed % 2 === 0;
+          const shape = this.cfg.patternSeed % 3 === 0 ? 'square' : 'circle';
+          const cx = W / 2, cy = H * 0.53, arenaR = 232;
+
+          // Шипы на стенах/углах арены
+          const spikes = [];
+          if (isCircleArena) {
+            const spikeCount = 6;
+            for (let i = 0; i < spikeCount; i++) {
+              const a = (i / spikeCount) * Math.PI * 2;
+              spikes.push({ x: cx + Math.cos(a) * (arenaR - 10), y: cy + Math.sin(a) * (arenaR - 10), r: 12, ang: a + Math.PI });
+            }
+          } else {
+            const corners = [
+              { x: cx - arenaR + 14, y: cy - arenaR + 14, ang: Math.PI * 0.25 },
+              { x: cx + arenaR - 14, y: cy - arenaR + 14, ang: Math.PI * 0.75 },
+              { x: cx + arenaR - 14, y: cy + arenaR - 14, ang: -Math.PI * 0.75 },
+              { x: cx - arenaR + 14, y: cy + arenaR - 14, ang: -Math.PI * 0.25 }
+            ];
+            corners.forEach(c => spikes.push({ ...c, r: 14 }));
+          }
+
+          this.m4 = {
+            cx, cy, arenaR, isCircleArena, shape, teamCount,
+            spikes,
+            crystals: [],
+            drones: [],
+            crystalTimer: 1.2,
+            maxHp: 100
+          };
+
+          for (let i = 0; i < teamCount; i++) {
+            const a = (i / teamCount) * Math.PI * 2 + 0.45;
+            const x = cx + Math.cos(a) * 115;
+            const y = cy + Math.sin(a) * 115;
+            const va = a + Math.PI * 0.68;
+            const sp = 250 * this.cfg.speedScale;
+            this.spawnBall(x, y, Math.cos(va) * sp, Math.sin(va) * sp, 28, this.pickColor(i), {
+              team: i,
+              isMain: true,
+              shape,
+              hp: 100,
+              maxHp: 100,
+              buffTimer: 0,
+              hitFlash: 0,
+              rot: rand(0, Math.PI),
+              vrot: rand(-2.8, 2.8)
+            });
+          }
+        }
+
+        damageFighter(fighter, dmg, impactX, impactY) {
+          if (!fighter || fighter.hp <= 0) return;
+          fighter.hp = Math.max(0, fighter.hp - dmg);
+          fighter.hitFlash = 1;
+          this.addCombo(1);
+          this.fx.burst(impactX, impactY, fighter.color, 7, 170, 2.6);
+
+          if (fighter.hp <= 0) {
+            // Выбывание бойца в фонтан частиц
+            this.addShake(3.5);
+            this.sound.playNote(this.combo, 'ko', 0.34);
+            this.fx.burst(fighter.x, fighter.y, fighter.color, 36, 300, 3.8);
+            this.fx.wave(fighter.x, fighter.y, 110, fighter.color, 5);
+            // Удаляем его дронов
+            this.m4.drones = this.m4.drones.filter(d => d.team !== fighter.team);
+          }
+        }
+
+        updateMode4(dt, subDt) {
+          const m = this.m4;
+          m.crystalTimer -= dt;
+          if (m.crystalTimer <= 0 && m.crystals.length < 4) {
+            m.crystalTimer = 2.0;
+            const a = rand(0, Math.PI * 2);
+            const rr = rand(25, m.arenaR - 50);
+            const types = ['heal', 'buff', 'drone'];
+            m.crystals.push({
+              x: m.cx + Math.cos(a) * rr,
+              y: m.cy + Math.sin(a) * rr,
+              r: 11,
+              type: types[randInt(0, 2)],
+              pulse: rand(0, Math.PI * 2)
+            });
+          }
+          for (let c of m.crystals) c.pulse += dt * 5;
+
+          for (let s = 0; s < SUBSTEPS; s++) {
+            // 1. Обновление бойцов
+            for (let i = this.balls.length - 1; i >= 0; i--) {
+              const b = this.balls[i];
+              if (b.hp <= 0) {
+                this.balls.splice(i, 1);
+                continue;
+              }
+              if (b.buffTimer > 0) b.buffTimer = Math.max(0, b.buffTimer - subDt);
+              if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - subDt * 5);
+
+              b.x += b.vx * subDt;
+              b.y += b.vy * subDt;
+              b.rot = (b.rot || 0) + (b.vrot || 0) * subDt;
+
+              const sp = Math.hypot(b.vx, b.vy);
+              const minSp = 210 * this.cfg.speedScale;
+              if (sp < minSp && sp > 0.1) {
+                b.vx = (b.vx / sp) * minSp;
+                b.vy = (b.vy / sp) * minSp;
+              } else if (sp > 470) {
+                b.vx = (b.vx / sp) * 470;
+                b.vy = (b.vy / sp) * 470;
+              }
+
+              // Стены арены (с учётом реальных углов квадрата!)
+              if (m.isCircleArena) {
+                if (b.shape === 'square') {
+                  const corners = getOBBCorners(b);
+                  for (let p of corners) {
+                    const dx = p.x - m.cx, dy = p.y - m.cy;
+                    const d = Math.hypot(dx, dy) || 0.001;
+                    if (d > m.arenaR) {
+                      const nx = dx / d, ny = dy / d;
+                      b.x -= nx * (d - m.arenaR);
+                      b.y -= ny * (d - m.arenaR);
+                      const dot = b.vx * nx + b.vy * ny;
+                      if (dot > 0) {
+                        b.vx -= 2 * dot * nx;
+                        b.vy -= 2 * dot * ny;
+                        b.vrot = clamp(b.vrot + rand(-2, 2), -5, 5);
+                        this.sound.playNote(this.combo, 'hit', 0.11);
+                      }
+                    }
+                  }
+                } else {
+                  const dx = b.x - m.cx, dy = b.y - m.cy;
+                  const d = Math.hypot(dx, dy) || 0.001;
+                  if (d + b.r > m.arenaR) {
+                    const nx = dx / d, ny = dy / d;
+                    b.x = m.cx + nx * (m.arenaR - b.r);
+                    b.y = m.cy + ny * (m.arenaR - b.r);
+                    const dot = b.vx * nx + b.vy * ny;
+                    if (dot > 0) {
+                      b.vx -= 2 * dot * nx;
+                      b.vy -= 2 * dot * ny;
+                      this.sound.playNote(this.combo, 'hit', 0.11);
+                    }
+                  }
+                }
+              } else {
+                const minX = m.cx - m.arenaR, maxX = m.cx + m.arenaR;
+                const minY = m.cy - m.arenaR, maxY = m.cy + m.arenaR;
+                if (b.shape === 'square') {
+                  const corners = getOBBCorners(b);
+                  let minCx = Infinity, maxCx = -Infinity, minCy = Infinity, maxCy = -Infinity;
+                  for (let p of corners) {
+                    if (p.x < minCx) minCx = p.x;
+                    if (p.x > maxCx) maxCx = p.x;
+                    if (p.y < minCy) minCy = p.y;
+                    if (p.y > maxCy) maxCy = p.y;
+                  }
+                  if (minCx < minX) { b.x += minX - minCx; b.vx = Math.abs(b.vx); b.vrot += rand(-1.5, 1.5); }
+                  if (maxCx > maxX) { b.x -= maxCx - maxX; b.vx = -Math.abs(b.vx); b.vrot += rand(-1.5, 1.5); }
+                  if (minCy < minY) { b.y += minY - minCy; b.vy = Math.abs(b.vy); b.vrot += rand(-1.5, 1.5); }
+                  if (maxCy > maxY) { b.y -= maxCy - maxY; b.vy = -Math.abs(b.vy); b.vrot += rand(-1.5, 1.5); }
+                } else {
+                  if (b.x - b.r < minX) { b.x = minX + b.r; b.vx = Math.abs(b.vx); }
+                  if (b.x + b.r > maxX) { b.x = maxX - b.r; b.vx = -Math.abs(b.vx); }
+                  if (b.y - b.r < minY) { b.y = minY + b.r; b.vy = Math.abs(b.vy); }
+                  if (b.y + b.r > maxY) { b.y = maxY - b.r; b.vy = -Math.abs(b.vy); }
+                }
+              }
+
+              // Столкновение с шипами арены -> урон!
+              for (let spk of m.spikes) {
+                const hit = b.shape === 'square'
+                  ? collideCircleOBB(spk, b)
+                  : (() => {
+                      const dx = spk.x - b.x, dy = spk.y - b.y;
+                      const minD = spk.r + b.r;
+                      const d2 = dx * dx + dy * dy;
+                      if (d2 >= minD * minD) return null;
+                      const d = Math.sqrt(d2) || 0.001;
+                      return { nx: dx / d, ny: dy / d, overlap: minD - d };
+                    })();
+                if (hit) {
+                  b.x -= hit.nx * hit.overlap;
+                  b.y -= hit.ny * hit.overlap;
+                  const dot = b.vx * hit.nx + b.vy * hit.ny;
+                  if (dot > 0) {
+                    b.vx -= 2 * dot * hit.nx;
+                    b.vy -= 2 * dot * hit.ny;
+                    this.damageFighter(b, 8, spk.x, spk.y);
+                    this.addShake(2.2);
+                    this.sound.playNote(this.combo, 'hit', 0.18);
+                  }
+                }
+              }
+
+              // Сбор бонусных кристаллов
+              for (let cIdx = m.crystals.length - 1; cIdx >= 0; cIdx--) {
+                const c = m.crystals[cIdx];
+                if (distSq(b.x, b.y, c.x, c.y) < (b.r + c.r) * (b.r + c.r)) {
+                  m.crystals.splice(cIdx, 1);
+                  this.sound.playNote(this.combo, 'clone', 0.22);
+                  if (c.type === 'heal') {
+                    b.hp = Math.min(b.maxHp, b.hp + 25);
+                    this.fx.burst(c.x, c.y, '#34d399', 14, 180, 3);
+                  } else if (c.type === 'buff') {
+                    b.buffTimer = 5.5;
+                    this.fx.burst(c.x, c.y, '#fbbf24', 16, 200, 3);
+                  } else if (c.type === 'drone') {
+                    const owned = m.drones.filter(d => d.team === b.team).length;
+                    if (owned < 3) {
+                      m.drones.push({
+                        x: b.x, y: b.y,
+                        vx: rand(-150, 150), vy: rand(-150, 150),
+                        r: 7, team: b.team, color: b.color
+                      });
+                    }
+                    this.fx.burst(c.x, c.y, '#38bdf8', 14, 180, 3);
+                  }
+                }
+              }
+            }
+
+            // 2. Честные столкновения бойцов между собой (Circle/OBB/SAT)
+            for (let i = 0; i < this.balls.length; i++) {
+              for (let j = i + 1; j < this.balls.length; j++) {
+                const a = this.balls[i];
+                const b = this.balls[j];
+                if (a.hp <= 0 || b.hp <= 0) continue;
+
+                let col = null;
+                if (a.shape === 'square' && b.shape === 'square') {
+                  col = collideOBBOBB(a, b);
+                } else if (a.shape === 'square') {
+                  col = collideCircleOBB(b, a);
+                } else if (b.shape === 'square') {
+                  const res = collideCircleOBB(a, b);
+                  if (res) col = { nx: -res.nx, ny: -res.ny, overlap: res.overlap };
+                } else {
+                  const dx = b.x - a.x, dy = b.y - a.y;
+                  const minD = a.r + b.r;
+                  const d2 = dx * dx + dy * dy;
+                  if (d2 < minD * minD && d2 > 0.0001) {
+                    const d = Math.sqrt(d2);
+                    col = { nx: dx / d, ny: dy / d, overlap: minD - d };
+                  }
+                }
+
+                if (col) {
+                  a.x -= col.nx * col.overlap * 0.5;
+                  a.y -= col.ny * col.overlap * 0.5;
+                  b.x += col.nx * col.overlap * 0.5;
+                  b.y += col.ny * col.overlap * 0.5;
+
+                  const rvx = b.vx - a.vx;
+                  const rvy = b.vy - a.vy;
+                  const vn = rvx * col.nx + rvy * col.ny;
+                  if (vn < 0) {
+                    const imp = -vn * 1.04;
+                    a.vx -= imp * col.nx; a.vy -= imp * col.ny;
+                    b.vx += imp * col.nx; b.vy += imp * col.ny;
+                    a.vrot = clamp((a.vrot || 0) + rand(-2, 2), -5, 5);
+                    b.vrot = clamp((b.vrot || 0) + rand(-2, 2), -5, 5);
+
+                    const impactSpeed = Math.abs(vn);
+                    const baseDmg = clamp(Math.round(impactSpeed / 36), 4, 16);
+                    const dmgToB = Math.round(baseDmg * (a.buffTimer > 0 ? 1.7 : 1));
+                    const dmgToA = Math.round(baseDmg * (b.buffTimer > 0 ? 1.7 : 1));
+                    const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+
+                    this.damageFighter(b, dmgToB, mx, my);
+                    this.damageFighter(a, dmgToA, mx, my);
+                    this.addShake(2.6);
+                    this.sound.playNote(this.combo, 'hit', 0.2);
+                  }
+                }
+              }
+            }
+
+            // 3. Самонаводящиеся боевые дроны (макс 3 на бойца)
+            for (let dIdx = m.drones.length - 1; dIdx >= 0; dIdx--) {
+              const d = m.drones[dIdx];
+              let target = null, bestD2 = Infinity;
+              for (let b of this.balls) {
+                if (b.team === d.team || b.hp <= 0) continue;
+                const d2 = distSq(d.x, d.y, b.x, b.y);
+                if (d2 < bestD2) { bestD2 = d2; target = b; }
+              }
+              if (target) {
+                const dx = target.x - d.x, dy = target.y - d.y;
+                const dist = Math.hypot(dx, dy) || 1;
+                d.vx += (dx / dist) * 620 * subDt;
+                d.vy += (dy / dist) * 620 * subDt;
+                const sp = Math.hypot(d.vx, d.vy);
+                if (sp > 310) { d.vx = (d.vx / sp) * 310; d.vy = (d.vy / sp) * 310; }
+                d.x += d.vx * subDt;
+                d.y += d.vy * subDt;
+
+                if (dist < target.r + d.r) {
+                  this.damageFighter(target, 12, d.x, d.y);
+                  this.sound.playNote(this.combo, 'hit', 0.16);
+                  m.drones.splice(dIdx, 1);
+                }
+              } else {
+                m.drones.splice(dIdx, 1);
+              }
+            }
+          }
+
+          const alive = this.balls.filter(b => b.hp > 0).length;
+          this.progress = Math.round(((m.teamCount - alive) / Math.max(1, m.teamCount - 1)) * 100);
+          if (alive <= 1) {
+            this.triggerReset(alive === 1 ? 'ПОБЕДА В ДУЭЛИ!' : 'НИЧЬЯ!');
+          }
+        }
+
+        drawMode4(ctx) {
+          const m = this.m4;
+          // Арена
+          ctx.save();
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+          ctx.lineWidth = 4;
+          ctx.shadowColor = this.palette.colors[0];
+          ctx.shadowBlur = 14;
+          ctx.beginPath();
+          if (m.isCircleArena) ctx.arc(m.cx, m.cy, m.arenaR, 0, Math.PI * 2);
+          else ctx.roundRect(m.cx - m.arenaR, m.cy - m.arenaR, m.arenaR * 2, m.arenaR * 2, 18);
+          ctx.stroke();
+          ctx.restore();
+
+          // Шипы арены
+          for (let spk of m.spikes) {
+            ctx.save();
+            ctx.translate(spk.x, spk.y);
+            ctx.rotate(spk.ang);
+            ctx.fillStyle = '#f43f5e';
+            ctx.shadowColor = '#f43f5e';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.moveTo(spk.r, 0);
+            ctx.lineTo(-spk.r * 0.7, -spk.r * 0.7);
+            ctx.lineTo(-spk.r * 0.7, spk.r * 0.7);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Бонусные кристаллы (Heal = зелёный, Buff = золотой, Drone = голубой)
+          for (let c of m.crystals) {
+            const col = c.type === 'heal' ? '#34d399' : c.type === 'buff' ? '#fbbf24' : '#38bdf8';
+            ctx.save();
+            ctx.translate(c.x, c.y);
+            ctx.rotate(c.pulse * 0.4);
+            const sc = 1 + Math.sin(c.pulse) * 0.16;
+            ctx.scale(sc, sc);
+            ctx.fillStyle = col;
+            ctx.shadowColor = col;
+            ctx.shadowBlur = 14;
+            ctx.beginPath();
+            ctx.moveTo(0, -c.r);
+            ctx.lineTo(c.r * 0.78, 0);
+            ctx.lineTo(0, c.r);
+            ctx.lineTo(-c.r * 0.78, 0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+
+          // Боевые дроны
+          for (let d of m.drones) {
+            ctx.save();
+            ctx.translate(d.x, d.y);
+            ctx.rotate(Math.atan2(d.vy, d.vx));
+            ctx.fillStyle = d.color;
+            ctx.shadowColor = d.color;
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.moveTo(d.r * 1.4, 0);
+            ctx.lineTo(-d.r, -d.r * 0.8);
+            ctx.lineTo(-d.r * 0.5, 0);
+            ctx.lineTo(-d.r, d.r * 0.8);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // =======================================================================
+        // РЕЖИМ 5: ПИКСЕЛЬНАЯ СТЕНА
+        // =======================================================================
+        initMode5() {
+          const cols = 18;
+          const rows = 24;
+          const padX = 14;
+          const topY = H * 0.34;
+          const botY = H - 16;
+          const bw = (W - padX * 2) / cols;
+          const bh = (botY - topY) / rows;
+          const blocks = [];
+          const pattern = this.cfg.patternSeed % 4;
+
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              let cIdx = 0;
+              if (pattern === 0) cIdx = Math.floor((r + c * 0.5) / 3);
+              else if (pattern === 1) cIdx = Math.floor(Math.hypot(c - cols / 2, r - rows / 2) / 2.5);
+              else if (pattern === 2) cIdx = (r + c) % 2 === 0 ? Math.floor(r / 4) : Math.floor(c / 4) + 2;
+              else cIdx = Math.floor(Math.sin(c * 0.4) * 2 + r * 0.35);
+
+              let core = null;
+              if (r > 1 && r < rows - 1 && Math.random() < 0.038) {
+                core = Math.random() < 0.5 ? 'clone' : 'blast';
+              }
+
+              blocks.push({
+                x: padX + c * bw,
+                y: topY + r * bh,
+                w: bw - 1.5,
+                h: bh - 1.5,
+                color: this.pickColor(cIdx),
+                core,
+                alive: true
+              });
+            }
+          }
+
+          this.m5 = { blocks, total: blocks.length, broken: 0, cols, rows, padX, topY, bw, bh };
+          for (let i = 0; i < 3; i++) {
+            const x = W * (0.28 + i * 0.22);
+            const a = rand(0.45, Math.PI - 0.45);
+            const sp = 430 * this.cfg.speedScale;
+            this.spawnBall(x, 150, Math.cos(a) * sp, Math.sin(a) * sp, 8.5, '#ffffff');
+          }
+        }
+
+        updateMode5(dt, subDt) {
+          const m = this.m5;
+          for (let s = 0; s < SUBSTEPS; s++) {
+            for (let i = 0; i < this.balls.length; i++) {
+              const b = this.balls[i];
+              b.x += b.vx * subDt;
+              b.y += b.vy * subDt;
+
+              const sp = Math.hypot(b.vx, b.vy);
+              const targetSp = 430 * this.cfg.speedScale;
+              if (sp > 0.1 && Math.abs(sp - targetSp) > 15) {
+                b.vx = (b.vx / sp) * targetSp;
+                b.vy = (b.vy / sp) * targetSp;
+              }
+
+              if (b.x - b.r < 10) { b.x = 10 + b.r; b.vx = Math.abs(b.vx); }
+              if (b.x + b.r > W - 10) { b.x = W - 10 - b.r; b.vx = -Math.abs(b.vx); }
+              if (b.y - b.r < 60) { b.y = 60 + b.r; b.vy = Math.abs(b.vy); }
+              if (b.y + b.r > H - 10) { b.y = H - 10 - b.r; b.vy = -Math.abs(b.vy); }
+
+              const cMin = clamp(Math.floor((b.x - b.r - m.padX) / m.bw), 0, m.cols - 1);
+              const cMax = clamp(Math.floor((b.x + b.r - m.padX) / m.bw), 0, m.cols - 1);
+              const rMin = clamp(Math.floor((b.y - b.r - m.topY) / m.bh), 0, m.rows - 1);
+              const rMax = clamp(Math.floor((b.y + b.r - m.topY) / m.bh), 0, m.rows - 1);
+
+              let hit = false;
+              for (let r = rMin; r <= rMax && !hit; r++) {
+                for (let c = cMin; c <= cMax && !hit; c++) {
+                  const blk = m.blocks[r * m.cols + c];
+                  if (!blk || !blk.alive) continue;
+
+                  const cx = clamp(b.x, blk.x, blk.x + blk.w);
+                  const cy = clamp(b.y, blk.y, blk.y + blk.h);
+                  const dx = b.x - cx;
+                  const dy = b.y - cy;
+                  if (dx * dx + dy * dy < b.r * b.r) {
+                    hit = true;
+                    if (Math.abs(dx) > Math.abs(dy)) b.vx = -b.vx;
+                    else b.vy = -b.vy;
+                    this.destroyBlock(blk, b);
+                  }
+                }
+              }
+            }
+          }
+
+          this.progress = Math.round((m.broken / m.total) * 100);
+          if (this.progress >= 95) this.triggerReset('СТЕНА ОЧИЩЕНА!');
+          else if (this.balls.length >= MAX_BALLS) this.triggerReset('ЛИМИТ ШАРИКОВ');
+        }
+
+        destroyBlock(blk, ball) {
+          if (!blk.alive) return;
+          blk.alive = false;
+          this.m5.broken++;
+          this.addCombo(1);
+          const bx = blk.x + blk.w / 2;
+          const by = blk.y + blk.h / 2;
+          this.fx.burst(bx, by, blk.color, 5, 160, 2.5);
+
+          if (blk.core === 'clone') {
+            this.sound.playNote(this.combo, 'clone');
+            this.fx.wave(bx, by, 55, '#38bdf8', 3.5);
+            if (ball && this.balls.length < MAX_BALLS) {
+              const a = Math.atan2(ball.vy, ball.vx) + rand(-0.6, 0.6);
+              const sp = Math.hypot(ball.vx, ball.vy);
+              this.spawnBall(bx, by, Math.cos(a) * sp, Math.sin(a) * sp, ball.r, this.pickColor());
+            }
+          } else if (blk.core === 'blast') {
+            this.addShake(2.8);
+            this.sound.playNote(this.combo, 'bomb');
+            this.fx.wave(bx, by, 105, '#f43f5e', 5);
+            this.fx.burst(bx, by, '#fbbf24', 18, 260, 3.2);
+            for (let ob of this.m5.blocks) {
+              if (!ob.alive) continue;
+              const ox = ob.x + ob.w / 2;
+              const oy = ob.y + ob.h / 2;
+              if (distSq(bx, by, ox, oy) < 82 * 82) {
+                ob.alive = false;
+                this.m5.broken++;
+                if (Math.random() < 0.35) this.fx.burst(ox, oy, ob.color, 2, 130, 2.2);
+              }
+            }
+          } else {
+            this.sound.playNote(this.combo, 'hit', 0.12);
+          }
+        }
+
+        drawMode5(ctx) {
+          const m = this.m5;
+          const pulse = 0.6 + 0.4 * Math.sin(this.time * 7);
+          for (let blk of m.blocks) {
+            if (!blk.alive) continue;
+            ctx.fillStyle = blk.color;
+            ctx.beginPath();
+            ctx.roundRect(blk.x, blk.y, blk.w, blk.h, 3);
+            ctx.fill();
+
+            if (blk.core) {
+              ctx.save();
+              const cx = blk.x + blk.w / 2;
+              const cy = blk.y + blk.h / 2;
+              const col = blk.core === 'clone' ? '#38bdf8' : '#f43f5e';
+              ctx.fillStyle = '#ffffff';
+              ctx.shadowColor = col;
+              ctx.shadowBlur = 12 * pulse;
+              ctx.beginPath();
+              ctx.arc(cx, cy, 4.2 * pulse + 1.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        }
+
+        // =======================================================================
+        // ОСНОВНОЙ ШАГ ОБНОВЛЕНИЯ И ОТРИСОВКИ
+        // =======================================================================
+        step(dt) {
+          this.time += dt;
+          if (this.comboTimer > 0) {
+            this.comboTimer -= dt;
+            if (this.comboTimer <= 0) this.combo = 1;
+          }
+          if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 14);
+
+          this.fx.update(dt);
+
+          if (this.resetting) {
+            this.resetTimer -= dt;
+            if (this.resetTimer <= 0) {
+              if (this.autoNextMode) this.setMode((this.mode + 1) % 5);
+              else this.initMode(this.mode);
+            }
+            return;
+          }
+
+          const subDt = dt / SUBSTEPS;
+          if (this.mode === 0) this.updateMode1(dt, subDt);
+          else if (this.mode === 1) this.updateMode2(dt, subDt);
+          else if (this.mode === 2) this.updateMode3(dt, subDt);
+          else if (this.mode === 3) this.updateMode4(dt, subDt);
+          else if (this.mode === 4) this.updateMode5(dt, subDt);
+
+          // Обновление шлейфов (раз в 2 шага 120 Гц для плавной длины)
+          if (Math.floor(this.time * 120) % 2 === 0) {
+            for (let b of this.balls) {
+              b.trail.push({ x: b.x, y: b.y });
+              if (b.trail.length > 9) b.trail.shift();
+            }
+          }
+
+          // HUD
+          this.hudCountLabel.firstChild.textContent = this.mode === 3 ? 'Бойцы:' : 'Шарики:';
+          this.hudBalls.textContent = this.balls.length;
+          this.hudCombo.textContent = 'x' + this.combo;
+          this.hudProg.textContent = this.progress + '%';
+        }
+
+        draw() {
+          const ctx = this.ctx;
+
+          const grad = ctx.createLinearGradient(0, 0, 0, H);
+          grad.addColorStop(0, this.palette.bgTop);
+          grad.addColorStop(1, this.palette.bgBot);
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
+
+          ctx.save();
+          if (this.shake > 0.1) {
+            ctx.translate(rand(-this.shake, this.shake), rand(-this.shake, this.shake));
+          }
+
+          if (this.mode === 0) this.drawMode1(ctx);
+          else if (this.mode === 1) this.drawMode2(ctx);
+          else if (this.mode === 2) this.drawMode3(ctx);
+          else if (this.mode === 3) this.drawMode4(ctx);
+          else if (this.mode === 4) this.drawMode5(ctx);
+
+          // Отрисовка шариков / бойцов
+          for (let b of this.balls) {
+            if (b.trail.length > 1) {
+              ctx.save();
+              ctx.strokeStyle = b.color;
+              ctx.lineCap = 'round';
+              for (let t = 1; t < b.trail.length; t++) {
+                ctx.globalAlpha = (t / b.trail.length) * 0.34;
+                ctx.lineWidth = b.r * 1.1 * (t / b.trail.length);
+                ctx.beginPath();
+                ctx.moveTo(b.trail[t - 1].x, b.trail[t - 1].y);
+                ctx.lineTo(b.trail[t].x, b.trail[t].y);
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+
+            ctx.save();
+            ctx.translate(b.x, b.y);
+
+            // Аура баффа атаки в Дуэли
+            if (this.mode === 3 && b.buffTimer > 0) {
+              ctx.strokeStyle = '#fbbf24';
+              ctx.shadowColor = '#fbbf24';
+              ctx.shadowBlur = 16;
+              ctx.lineWidth = 3;
+              ctx.beginPath();
+              ctx.arc(0, 0, b.r + 7, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+
+            ctx.fillStyle = b.hitFlash > 0.25 ? '#ffffff' : b.color;
+            ctx.shadowColor = b.color;
+            ctx.shadowBlur = 12;
+
+            if (b.shape === 'square') {
+              ctx.rotate(b.rot || 0);
+              const s = b.r * 1.76;
+              ctx.beginPath();
+              ctx.roundRect(-s / 2, -s / 2, s, s, s * 0.24);
+              ctx.fill();
+            } else {
+              ctx.beginPath();
+              ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+            ctx.beginPath();
+            ctx.arc(-b.r * 0.25, -b.r * 0.25, b.r * 0.3, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Кольцо прочности и число HP для бойцов в Дуэли
+            if (this.mode === 3 && b.isMain) {
+              if (b.shape === 'square') ctx.rotate(-(b.rot || 0));
+              const hpRatio = clamp(b.hp / b.maxHp, 0, 1);
+              ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              ctx.arc(0, 0, b.r + 3.5, 0, Math.PI * 2);
+              ctx.stroke();
+
+              ctx.strokeStyle = hpRatio > 0.4 ? '#34d399' : '#f43f5e';
+              ctx.lineWidth = 3.5;
+              ctx.beginPath();
+              ctx.arc(0, 0, b.r + 3.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * hpRatio);
+              ctx.stroke();
+
+              ctx.fillStyle = '#05060a';
+              ctx.font = '800 13px Inter, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(Math.ceil(b.hp), 0, 1);
+            }
+            ctx.restore();
+          }
+
+          this.fx.draw(ctx);
+          ctx.restore();
+
+          if (this.resetting) {
+            const p = clamp(1 - this.resetTimer / 0.9, 0, 1);
+            const alpha = Math.sin(p * Math.PI);
+            ctx.save();
+            ctx.fillStyle = `rgba(5, 6, 10, ${alpha * 0.74})`;
+            ctx.fillRect(0, 0, W, H);
+            ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+            ctx.font = '800 26px Inter, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(this.resetBanner, W / 2, H / 2);
+            ctx.restore();
+          }
+        }
+      }
+
+      // =========================================================================
+      // ИНИЦИАЛИЗАЦИЯ, УПРАВЛЕНИЕ МЕНЮ И ЦИКЛ 1/120 С
+      // =========================================================================
+      const canvas = document.getElementById('sim-canvas');
+      const hub = new PhysicsHub(canvas);
+
+      const unlockSound = () => hub.sound.init();
+      window.addEventListener('pointerdown', unlockSound, { once: true });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        hub.sound.init();
+        const rect = canvas.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * W;
+        const y = ((e.clientY - rect.top) / rect.height) * H;
+        hub.spawnUserBall(x, y);
+      });
+
+      // Сворачивание / разворачивание меню (никогда не исчезает полностью!)
+      const menuDock = document.getElementById('menu-dock');
+      const btnCloseMenu = document.getElementById('btn-close-menu');
+      const btnOpenMenu = document.getElementById('menu-pill');
+
+      const setMenuCollapsed = (collapsed) => {
+        menuDock.classList.toggle('collapsed', collapsed);
+      };
+
+      btnCloseMenu.addEventListener('click', () => setMenuCollapsed(true));
+      btnOpenMenu.addEventListener('click', () => {
+        hub.sound.init();
+        setMenuCollapsed(false);
+      });
+
+      document.querySelectorAll('#mode-list .btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          hub.sound.init();
+          hub.setMode(Number(btn.dataset.mode));
+        });
+      });
+
+      document.getElementById('btn-reset').addEventListener('click', () => {
+        hub.sound.init();
+        hub.initMode(hub.mode);
+      });
+
+      document.getElementById('btn-random').addEventListener('click', () => {
+        hub.sound.init();
+        hub.randomize();
+      });
+
+      document.getElementById('btn-add').addEventListener('click', () => {
+        hub.sound.init();
+        hub.spawnUserBall();
+      });
+
+      document.getElementById('btn-sound').addEventListener('click', () => {
+        hub.sound.toggleMute();
+      });
+
+      const autoLabel = document.getElementById('auto-label');
+      document.getElementById('btn-auto').addEventListener('click', () => {
+        hub.autoNextMode = !hub.autoNextMode;
+        autoLabel.textContent = hub.autoNextMode ? 'Авто-смена' : 'Авто-сброс';
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyH') {
+          setMenuCollapsed(!menuDock.classList.contains('collapsed'));
+        } else if (e.key >= '1' && e.key <= '5') {
+          hub.setMode(Number(e.key) - 1);
+        } else if (e.code === 'KeyR') {
+          hub.initMode(hub.mode);
+        }
+      });
+
+      window.addEventListener('resize', () => hub.resize());
+
+      let lastTime = performance.now();
+      let accumulator = 0;
+
+      function loop(now) {
+        const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        accumulator += frameDt;
+
+        while (accumulator >= FIXED_DT) {
+          hub.step(FIXED_DT);
+          accumulator -= FIXED_DT;
+        }
+
+        hub.draw();
+        requestAnimationFrame(loop);
+      }
+
+      window.onload = () => {
+        lastTime = performance.now();
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>
